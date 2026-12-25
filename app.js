@@ -236,6 +236,7 @@
     btnSyncPlay: document.getElementById('btn-sync-play'),
     btnSyncRewind: document.getElementById('btn-sync-rewind'),
     btnSyncSpeed: document.getElementById('btn-sync-speed'),
+    btnSyncAuto: document.getElementById('btn-sync-auto'),
     btnSyncReset: document.getElementById('btn-sync-reset'),
     syncTimeDisplay: document.getElementById('sync-time-display'),
     syncSeekBar: document.getElementById('sync-seek-bar'),
@@ -748,20 +749,47 @@
       if (autoPlay) {
         safePlay();
       }
+    } else if (autoPlay) {
+      showToast('音声が未設定です。右上の ⋯ →「教材を編集」からMP3を追加してください。', 'info', 3200);
     }
   }
 
   function findActiveSegmentIndex(segments, time) {
     if (!segments || segments.length === 0) return -1;
-    let found = -1;
+
+    // 全チャンクが未同期（すべて start_sec === 0）の場合は先頭チャンクをハイライト
+    const hasAnyTimestamp = segments.some((s, idx) => idx > 0 && Number(s.start_sec || 0) > 0);
+    if (!hasAnyTimestamp) {
+      return 0;
+    }
+
+    // 同期済み（seq=1 または start_sec > 0）チャンクのうち、現在時刻以下の最後のチャンクを選択
+    let found = 0;
     for (let i = 0; i < segments.length; i++) {
       const start = Number(segments[i].start_sec || 0);
-      const nextStart = i + 1 < segments.length ? Number(segments[i + 1].start_sec || 0) : Infinity;
-      if (time + 0.04 >= start && (time + 0.04 < nextStart || i === segments.length - 1)) {
+      if (i > 0 && start <= 0) continue; // 未打刻（0秒）のチャンクで上書きしない
+      if (time + 0.04 >= start) {
         found = i;
       }
     }
     return found;
+  }
+
+  function estimateSegmentTimestamps(segments, durationSec) {
+    if (!segments || segments.length === 0 || !isFinite(durationSec) || durationSec <= 0) {
+      return segments;
+    }
+    const weights = segments.map((s) => Math.max(8, String(s.text_en || s.text_ja || '').length));
+    const totalW = weights.reduce((a, b) => a + b, 0) || 1;
+    let cursor = 0.3;
+    const usable = Math.max(1, durationSec - 0.6);
+    return segments.map((s, i) => {
+      const segDur = usable * (weights[i] / totalW);
+      const start = round2(cursor);
+      const end = i === segments.length - 1 ? round2(durationSec) : round2(cursor + segDur);
+      cursor += segDur;
+      return { ...s, start_sec: start, end_sec: end };
+    });
   }
 
   function getSegmentEndSec(index) {
@@ -1361,6 +1389,11 @@
 
   function clearEditorLocalBlob() {
     if (state.editor.audioLocalBlobUrl) {
+      if (audio.src === state.editor.audioLocalBlobUrl) {
+        audio.pause();
+        audio.removeAttribute('src');
+        audio.load();
+      }
       URL.revokeObjectURL(state.editor.audioLocalBlobUrl);
       state.editor.audioLocalBlobUrl = null;
     }
@@ -1595,6 +1628,23 @@
         audioFilename = state.editor.audioFile.name;
       }
 
+      let preparedSegments = validSegments.map((s, idx) => ({
+        seq: idx + 1,
+        speaker: (s.speaker || '').trim(),
+        speaker_name: (s.speaker_name || '').trim(),
+        start_sec: Number(s.start_sec || 0),
+        end_sec: s.end_sec === '' || s.end_sec == null ? '' : Number(s.end_sec),
+        text_en: (s.text_en || '').trim(),
+        text_ja: (s.text_ja || '').trim(),
+        note: (s.note || '').trim()
+      }));
+
+      // MP3を新規追加した際、全チャンクが未同期（0秒）なら文字数比で仮タイムスタンプを自動設定
+      const allZero = preparedSegments.every((s, idx) => idx === 0 ? s.start_sec === 0 && !s.end_sec : s.start_sec === 0);
+      if (state.editor.audioFile && state.editor.durationSec > 0 && allZero) {
+        preparedSegments = estimateSegmentTimestamps(preparedSegments, state.editor.durationSec);
+      }
+
       const payload = {
         lesson: {
           lesson_id: state.editor.lessonId || '',
@@ -1605,16 +1655,7 @@
           audio_file_id: els.edAudioFileId.value.trim() || state.editor.audioFileId || '',
           explanation_md: els.edExplanation.value
         },
-        segments: validSegments.map((s, idx) => ({
-          seq: idx + 1,
-          speaker: (s.speaker || '').trim(),
-          speaker_name: (s.speaker_name || '').trim(),
-          start_sec: Number(s.start_sec || 0),
-          end_sec: s.end_sec === '' || s.end_sec == null ? '' : Number(s.end_sec),
-          text_en: (s.text_en || '').trim(),
-          text_ja: (s.text_ja || '').trim(),
-          note: (s.note || '').trim()
-        })),
+        segments: preparedSegments,
         vocabularies: state.editor.vocabs
           .filter((v) => (v.term || '').trim() && (v.meaning || '').trim())
           .map((v, idx) => ({
@@ -1687,6 +1728,8 @@
     if (state.editor.audioLocalBlobUrl) {
       audio.src = state.editor.audioLocalBlobUrl;
       audio.load();
+      state.currentAudioFileId = state.editor.audioFileId || null;
+      state.audioReady = true;
     } else if (state.editor.audioFileId) {
       await loadAudioForLesson({ audio_file_id: state.editor.audioFileId }, false);
     }
@@ -1901,6 +1944,7 @@
       renderShadowingScreen();
       renderExplanationScreen();
       switchScreen('shadowing');
+      loadAudioForLesson(state.currentLesson, false);
       loadLessons();
     } catch (err) {
       hideOverlay();
@@ -2389,6 +2433,19 @@
       audio.preservesPitch = true;
       audio.webkitPreservesPitch = true;
       els.btnSyncSpeed.textContent = `${next}x`;
+    });
+    els.btnSyncAuto.addEventListener('click', () => {
+      const dur = isFinite(audio.duration) && audio.duration > 0
+        ? audio.duration
+        : Number(state.editor.durationSec || 0);
+      if (!dur || dur <= 0) {
+        showToast('音声の長さを取得できません。先にMP3を読み込んでください。', 'error');
+        return;
+      }
+      state.editor.segments = estimateSegmentTimestamps(state.editor.segments, dur);
+      renderSyncSegmentsList();
+      updateSyncNextPreview();
+      showToast('音声長に合わせて仮タイムスタンプを配分しました。「タイムスタンプを保存」を押してください。', 'success', 3500);
     });
     els.btnSyncReset.addEventListener('click', () => {
       audio.pause();
