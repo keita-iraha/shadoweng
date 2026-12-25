@@ -620,12 +620,20 @@
 
   async function loadAudioForLesson(lesson, forceRefresh = false) {
     const fileId = lesson && lesson.audio_file_id;
+    const statusSpinner = els.audioStatusBar.querySelector('.spinner');
     if (!fileId) {
+      audio.pause();
+      audio.removeAttribute('src');
+      audio.load();
+      state.currentAudioFileId = null;
       state.audioReady = false;
+      updatePlayButtonsUI();
+      if (statusSpinner) statusSpinner.classList.add('hidden');
       els.audioStatusBar.classList.remove('hidden');
-      els.audioStatusText.textContent = 'この教材には音声ファイルが設定されていません。';
+      els.audioStatusText.textContent = '音声未設定（右上の ⋯ →「教材を編集」からMP3を追加できます）';
       return;
     }
+    if (statusSpinner) statusSpinner.classList.remove('hidden');
 
     // 同一音声が既にセット済みなら再取得しない
     if (!forceRefresh && state.currentAudioFileId === fileId && audio.src && state.audioReady) {
@@ -1034,6 +1042,9 @@
         const refBadge = l.source_ref
           ? `<span class="badge badge-neutral">${escapeHtml(l.source_ref)}</span>`
           : '';
+        const noAudioBadge = !l.audio_file_id
+          ? `<span class="badge badge-warn">音声未設定</span>`
+          : '';
         return `
           <button type="button" class="lesson-card" data-id="${escapeAttr(l.lesson_id)}">
             <div class="lesson-card-top">
@@ -1044,6 +1055,7 @@
               <span class="meta-stat">⏱ ${durText}</span>
               <span class="meta-stat">🔥 練習 ${Number(l.practice_count || 0)}回</span>
               ${refBadge}
+              ${noAudioBadge}
             </div>
           </button>
         `;
@@ -1284,9 +1296,9 @@
     els.edExplanation.value = '';
     els.edAudioFile.value = '';
     els.edAudioFileId.value = '';
-    els.edAudioReq.classList.remove('hidden');
-    els.edAudioLabel.textContent = 'MP3ファイルを選択';
-    els.edAudioMeta.textContent = 'Googleドライブ指定フォルダへ自動保存されます';
+    els.edAudioReq.classList.add('hidden');
+    els.edAudioLabel.textContent = 'MP3ファイルを選択（任意・あとから追加可）';
+    els.edAudioMeta.textContent = '選択するとGoogleドライブ指定フォルダへ自動保存されます';
     els.bulkEn.value = '';
     els.bulkJa.value = '';
     els.bulkVocab.value = '';
@@ -1554,16 +1566,6 @@
     if (!title) {
       showToast('タイトルを入力してください。', 'error');
       els.edTitle.focus();
-      return false;
-    }
-    const hasAudio = Boolean(
-      state.editor.audioFile ||
-      els.edAudioFileId.value.trim() ||
-      state.editor.audioFileId ||
-      state.settings.demoMode
-    );
-    if (!hasAudio) {
-      showToast('MP3ファイル（または既存audio_file_id）を指定してください。', 'error');
       return false;
     }
     return true;
