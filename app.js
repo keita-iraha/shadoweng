@@ -15,6 +15,7 @@
     playbackRate: 1,
     displayMode: 'en_ja', // 'en' | 'en_ja' | 'hidden'
     theme: 'light',       // 'light' | 'dark'
+    autoPlayNext: true,   // 再生終了後に次の教材へ自動遷移・再生
     demoMode: false
   };
 
@@ -43,6 +44,9 @@
 
     // 音声メモリキャッシュ: Map<audioFileId, blobUrl>
     audioUrlCache: new Map(),
+    // 次教材の先読みキャッシュ: Map<lessonId, { lesson, segments, vocabularies }>
+    prefetchedLessons: new Map(),
+    isAutoAdvancing: false,
 
     // 画面4：教材エディタ状態
     editor: {
@@ -254,6 +258,7 @@
     setPasscode: document.getElementById('set-passcode'),
     btnTogglePasscode: document.getElementById('btn-toggle-passcode'),
     setTheme: document.getElementById('set-theme'),
+    setAutoPlayNext: document.getElementById('set-autoplay-next'),
     setDemoMode: document.getElementById('set-demo-mode'),
     btnTestConnection: document.getElementById('btn-test-connection'),
     btnSaveSettings: document.getElementById('btn-save-settings'),
@@ -1098,10 +1103,76 @@
   /* ==========================================================================
    * Screen 2 & 3: Open Lesson, Shadowing & Explanation
    * ======================================================================== */
-  async function openLesson(lessonId) {
-    showOverlay('教材を読み込み中...');
+  function getVisibleLessons() {
+    return state.selectedCategory === 'ALL'
+      ? state.lessons
+      : state.lessons.filter((l) => (l.category || '').trim() === state.selectedCategory);
+  }
+
+  function getNextPlayableLesson(currentLessonId) {
+    const list = getVisibleLessons();
+    if (!list || list.length <= 1) return null;
+    const curIdx = list.findIndex((l) => l.lesson_id === currentLessonId);
+    if (curIdx === -1) return null;
+
+    // 現在位置の次から循環検索し、音声設定済みの次の教材を返す（未設定教材はスキップ）
+    for (let offset = 1; offset < list.length; offset++) {
+      const candidate = list[(curIdx + offset) % list.length];
+      if (candidate && candidate.audio_file_id) {
+        return candidate;
+      }
+    }
+    return null;
+  }
+
+  async function prefetchNextLesson() {
+    if (state.settings.autoPlayNext === false || !state.currentLesson) return;
+    const next = getNextPlayableLesson(state.currentLesson.lesson_id);
+    if (!next) return;
+
     try {
-      const data = await apiCall('getLesson', { lesson_id: lessonId });
+      // 1. 次教材メタデータ先読み
+      if (!state.prefetchedLessons.has(next.lesson_id)) {
+        const data = await apiCall('getLesson', { lesson_id: next.lesson_id });
+        state.prefetchedLessons.set(next.lesson_id, data);
+      }
+
+      // 2. 次教材MP3先読み（メモリ＋IndexedDB）
+      const fileId = next.audio_file_id;
+      if (fileId && !state.audioUrlCache.has(fileId)) {
+        if (!state.settings.demoMode) {
+          const cachedBlob = await idbGetAudio(fileId);
+          if (cachedBlob) {
+            state.audioUrlCache.set(fileId, URL.createObjectURL(cachedBlob));
+            return;
+          }
+        }
+        const res = await apiCall('getAudio', { audio_file_id: fileId });
+        const blob = base64ToBlob(res.base64, res.mimeType || 'audio/mpeg');
+        if (!state.settings.demoMode) {
+          idbPutAudio(fileId, blob);
+        }
+        if (!state.audioUrlCache.has(fileId)) {
+          state.audioUrlCache.set(fileId, URL.createObjectURL(blob));
+        }
+      }
+    } catch {
+      // 先読み失敗は無視（実際の遷移時に通常取得する）
+    }
+  }
+
+  async function openLesson(lessonId, options = {}) {
+    const { autoPlay = false, targetScreen = 'shadowing' } = options;
+    const cachedData = state.prefetchedLessons.get(lessonId);
+
+    if (!cachedData) {
+      showOverlay('教材を読み込み中...');
+    }
+
+    try {
+      const data = cachedData || await apiCall('getLesson', { lesson_id: lessonId });
+      state.prefetchedLessons.delete(lessonId);
+
       state.currentLesson = data.lesson;
       state.currentSegments = (data.segments || []).sort((a, b) => a.seq - b.seq);
       state.currentVocabs = (data.vocabularies || []).sort((a, b) => a.seq - b.seq);
@@ -1113,11 +1184,18 @@
 
       renderShadowingScreen();
       renderExplanationScreen();
-      switchScreen('shadowing');
+      switchScreen(targetScreen === 'explanation' ? 'explanation' : 'shadowing');
       hideOverlay();
 
-      // 音声は非同期で読み込み（キャッシュがあれば即座に完了）
+      // 音声読み込み（先読み済みなら即座にBlob URLを適用）
       await loadAudioForLesson(state.currentLesson, false);
+
+      if (autoPlay && state.audioReady) {
+        await safePlay();
+      }
+
+      // 次の教材をバックグラウンドで先読み（連続再生をシームレスに）
+      prefetchNextLesson();
     } catch (err) {
       hideOverlay();
       showToast(`読み込み失敗: ${err.message}`, 'error', 3600);
@@ -1688,6 +1766,7 @@
       }
 
       // 保存後の正式な segment_id 一覧を取得
+      state.prefetchedLessons.delete(saved.lesson_id);
       const fresh = await apiCall('getLesson', { lesson_id: saved.lesson_id });
       state.currentLesson = fresh.lesson;
       state.currentSegments = (fresh.segments || []).sort((a, b) => a.seq - b.seq);
@@ -1932,6 +2011,7 @@
         updates
       });
 
+      state.prefetchedLessons.delete(state.editor.lessonId);
       const fresh = await apiCall('getLesson', { lesson_id: state.editor.lessonId });
       state.currentLesson = fresh.lesson;
       state.currentSegments = (fresh.segments || []).sort((a, b) => a.seq - b.seq);
@@ -1961,6 +2041,7 @@
     els.setPasscode.type = 'password';
     els.btnTogglePasscode.textContent = '表示';
     els.setTheme.value = state.settings.theme || 'light';
+    els.setAutoPlayNext.checked = state.settings.autoPlayNext !== false;
     els.setDemoMode.checked = Boolean(state.settings.demoMode);
     els.modalSettings.classList.remove('hidden');
   }
@@ -2170,7 +2251,7 @@
       }
     });
 
-    audio.addEventListener('ended', () => {
+    audio.addEventListener('ended', async () => {
       if (
         state.repeatChunk &&
         (state.activeScreen === 'shadowing' || state.activeScreen === 'explanation') &&
@@ -2184,7 +2265,9 @@
           return;
         }
       }
+
       updatePlayButtonsUI();
+
       if (
         state.currentLesson &&
         state.activeScreen !== 'editor' &&
@@ -2192,6 +2275,28 @@
       ) {
         state.practiceCountedForId = state.currentLesson.lesson_id;
         incrementPracticeCount(false);
+      }
+
+      // 連続再生：再生終了後に次の音声付き教材へ自動遷移して再生
+      if (
+        state.settings.autoPlayNext !== false &&
+        !state.isAutoAdvancing &&
+        state.currentLesson &&
+        (state.activeScreen === 'shadowing' || state.activeScreen === 'explanation')
+      ) {
+        const nextLesson = getNextPlayableLesson(state.currentLesson.lesson_id);
+        if (nextLesson) {
+          state.isAutoAdvancing = true;
+          try {
+            showToast(`次の教材へ移動: ${nextLesson.title}`, 'info', 2200);
+            await openLesson(nextLesson.lesson_id, {
+              autoPlay: true,
+              targetScreen: state.activeScreen
+            });
+          } finally {
+            state.isAutoAdvancing = false;
+          }
+        }
       }
     });
 
@@ -2486,6 +2591,7 @@
       state.settings.apiUrl = els.setApiUrl.value.trim();
       state.settings.passcode = els.setPasscode.value;
       state.settings.theme = els.setTheme.value;
+      state.settings.autoPlayNext = els.setAutoPlayNext.checked;
       state.settings.demoMode = els.setDemoMode.checked;
       saveSettings();
       applyTheme();
