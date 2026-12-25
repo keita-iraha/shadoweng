@@ -1,0 +1,474 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="ShadowEng">
+  <meta name="theme-color" content="#4f46e5">
+  <title>ShadowEng</title>
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg">
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <!-- 永続Audio要素（シャドーイング画面と解説画面の切替で破棄しない） -->
+  <audio id="global-audio" playsinline webkit-playsinline preload="auto"></audio>
+
+  <div id="app" class="app-root">
+    <!-- ============================================================
+         画面1：教材一覧（ホーム）
+    ============================================================ -->
+    <section id="screen-home" class="screen screen-active" aria-label="教材一覧">
+      <header class="top-bar">
+        <div class="brand">
+          <img src="./icons/icon.svg" alt="" class="brand-icon" width="28" height="28">
+          <h1 class="brand-title">ShadowEng</h1>
+          <span id="demo-badge" class="badge badge-warn hidden">DEMO</span>
+        </div>
+        <div class="top-bar-actions">
+          <button type="button" id="btn-refresh-lessons" class="icon-btn" aria-label="再読み込み" title="再読み込み">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/>
+            </svg>
+          </button>
+          <button type="button" id="btn-open-settings" class="icon-btn" aria-label="設定" title="設定">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+            </svg>
+          </button>
+          <button type="button" id="btn-add-lesson" class="btn btn-primary btn-sm">＋ 教材追加</button>
+        </div>
+      </header>
+
+      <div id="category-filter-bar" class="category-bar hidden"></div>
+
+      <main class="screen-body home-body">
+        <div id="home-loading" class="state-box hidden">
+          <div class="spinner"></div>
+          <p class="muted">教材一覧を読み込み中...</p>
+        </div>
+
+        <div id="home-empty" class="state-box hidden">
+          <div class="empty-icon">🎧</div>
+          <h2 id="home-empty-title">教材がありません</h2>
+          <p id="home-empty-desc" class="muted">GASウェブアプリURLとパスコードを設定するか、新しい教材を追加してください。</p>
+          <div class="state-actions">
+            <button type="button" id="btn-empty-settings" class="btn btn-primary">接続設定を開く</button>
+            <button type="button" id="btn-empty-demo" class="btn btn-secondary">デモ教材でUIを試す</button>
+          </div>
+        </div>
+
+        <div id="lesson-list" class="lesson-list"></div>
+      </main>
+    </section>
+
+    <!-- ============================================================
+         画面2：シャドーイング画面（メイン）
+    ============================================================ -->
+    <section id="screen-shadowing" class="screen" aria-label="シャドーイング">
+      <header class="top-bar">
+        <button type="button" id="btn-shadow-back" class="icon-btn" aria-label="一覧へ戻る">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="15 18 9 12 15 6"/>
+          </svg>
+        </button>
+        <div class="top-bar-title-wrap">
+          <h2 id="shadow-lesson-title" class="top-bar-title">教材タイトル</h2>
+          <span id="shadow-lesson-meta" class="top-bar-subtitle"></span>
+        </div>
+        <div class="top-bar-actions">
+          <button type="button" id="btn-open-explanation" class="btn btn-tonal btn-sm">解説</button>
+          <button type="button" id="btn-shadow-menu" class="icon-btn" aria-label="メニュー">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
+              <circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- 音声読み込みバナー -->
+      <div id="audio-status-bar" class="audio-status-bar hidden">
+        <div class="spinner spinner-sm"></div>
+        <span id="audio-status-text">音声データを読み込み中...</span>
+      </div>
+
+      <!-- メインスクリプト一覧（全文俯瞰表示） -->
+      <main id="script-scroll" class="screen-body script-scroll">
+        <div id="script-list" class="script-list"></div>
+        <div class="script-bottom-spacer"></div>
+      </main>
+
+      <!-- 自動スクロール復帰ピル -->
+      <button type="button" id="btn-resume-autoscroll" class="floating-pill hidden">
+        ↓ 再生位置へ戻る
+      </button>
+
+      <!-- 下部固定プレーヤー（親指操作ゾーン） -->
+      <footer class="player-dock" aria-label="音声プレーヤー">
+        <!-- 表示モード切替 -->
+        <div class="player-row-chips">
+          <div class="segmented" role="tablist" aria-label="表示モード">
+            <button type="button" class="seg-btn" data-mode="en">英のみ</button>
+            <button type="button" class="seg-btn" data-mode="en_ja">英＋日</button>
+            <button type="button" class="seg-btn" data-mode="hidden">非表示</button>
+          </div>
+          <span id="repeat-indicator" class="repeat-pill hidden">1文リピート中</span>
+        </div>
+
+        <!-- 再生速度切替（7段階・ワンタップ） -->
+        <div class="speed-strip" role="group" aria-label="再生速度">
+          <button type="button" class="speed-btn" data-rate="0.5">0.5x</button>
+          <button type="button" class="speed-btn" data-rate="0.75">0.75x</button>
+          <button type="button" class="speed-btn" data-rate="0.9">0.9x</button>
+          <button type="button" class="speed-btn" data-rate="1">1.0x</button>
+          <button type="button" class="speed-btn" data-rate="1.1">1.1x</button>
+          <button type="button" class="speed-btn" data-rate="1.25">1.25x</button>
+          <button type="button" class="speed-btn" data-rate="1.5">1.5x</button>
+        </div>
+
+        <!-- シークバー -->
+        <div class="seek-row">
+          <span id="time-current" class="time-label">0:00</span>
+          <input type="range" id="seek-bar" class="seek-slider" min="0" max="100" step="0.05" value="0" aria-label="再生位置">
+          <span id="time-duration" class="time-label">0:00</span>
+        </div>
+
+        <!-- 再生コントロール -->
+        <div class="controls-row">
+          <button type="button" id="btn-rewind-3" class="ctrl-btn" aria-label="3秒戻る">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><polyline points="3 3 3 8 8 8"/>
+            </svg>
+            <span class="ctrl-label">-3秒</span>
+          </button>
+
+          <button type="button" id="btn-play-pause" class="play-btn" aria-label="再生・一時停止">
+            <svg id="icon-play" viewBox="0 0 24 24" width="28" height="28" fill="currentColor">
+              <polygon points="7 4 20 12 7 20 7 4"/>
+            </svg>
+            <svg id="icon-pause" class="hidden" viewBox="0 0 24 24" width="28" height="28" fill="currentColor">
+              <rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>
+            </svg>
+          </button>
+
+          <button type="button" id="btn-repeat-chunk" class="ctrl-btn" aria-pressed="false" aria-label="1チャンク リピート">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/>
+              <polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/>
+            </svg>
+            <span class="ctrl-label">1文リピート</span>
+          </button>
+        </div>
+      </footer>
+    </section>
+
+    <!-- ============================================================
+         画面3：解説画面（音声維持）
+    ============================================================ -->
+    <section id="screen-explanation" class="screen" aria-label="解説">
+      <header class="top-bar">
+        <button type="button" id="btn-exp-back" class="icon-btn" aria-label="シャドーイングに戻る">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="15 18 9 12 15 6"/>
+          </svg>
+        </button>
+        <div class="top-bar-title-wrap">
+          <h2 id="exp-lesson-title" class="top-bar-title">解説</h2>
+          <span class="top-bar-subtitle">タップで該当箇所から再生</span>
+        </div>
+        <div class="top-bar-actions">
+          <span class="badge badge-primary">解説</span>
+        </div>
+      </header>
+
+      <main class="screen-body exp-body">
+        <section class="exp-section">
+          <h3 class="section-heading">チャンク対訳＆ピンポイント解説</h3>
+          <div id="exp-segments-list" class="exp-segments-list"></div>
+        </section>
+
+        <section id="exp-vocab-section" class="exp-section">
+          <h3 class="section-heading">TOEIC重要語句・表現</h3>
+          <div id="exp-vocab-list" class="vocab-list"></div>
+        </section>
+
+        <section id="exp-md-section" class="exp-section hidden">
+          <h3 class="section-heading">全体解説</h3>
+          <div id="exp-md-content" class="markdown-card"></div>
+        </section>
+
+        <div class="script-bottom-spacer"></div>
+      </main>
+
+      <!-- 下部ミニプレーヤー -->
+      <footer class="mini-player" aria-label="ミニプレーヤー">
+        <div class="mini-progress-track">
+          <div id="mini-progress-fill" class="mini-progress-fill"></div>
+        </div>
+        <div class="mini-player-inner">
+          <button type="button" id="btn-exp-close" class="btn btn-secondary btn-sm">解説を閉じる</button>
+          <div class="mini-player-controls">
+            <button type="button" id="btn-mini-rewind" class="btn btn-tonal btn-sm">-3秒</button>
+            <button type="button" id="btn-mini-play" class="btn btn-primary btn-sm mini-play-btn">再生</button>
+          </div>
+        </div>
+      </footer>
+    </section>
+
+    <!-- ============================================================
+         画面4：教材追加・編集画面（3ステップUI）
+    ============================================================ -->
+    <section id="screen-editor" class="screen" aria-label="教材追加・編集">
+      <header class="top-bar">
+        <button type="button" id="btn-editor-cancel" class="icon-btn" aria-label="キャンセル">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+          </svg>
+        </button>
+        <div class="top-bar-title-wrap">
+          <h2 id="editor-header-title" class="top-bar-title">教材を追加</h2>
+          <span id="editor-header-sub" class="top-bar-subtitle">Step 1 / 3</span>
+        </div>
+        <div class="top-bar-actions"></div>
+      </header>
+
+      <!-- ステップインジケータ -->
+      <nav class="stepper" aria-label="登録ステップ">
+        <button type="button" class="step-tab active" data-step="1">
+          <span class="step-num">1</span>基本・音声
+        </button>
+        <button type="button" class="step-tab" data-step="2">
+          <span class="step-num">2</span>スクリプト
+        </button>
+        <button type="button" class="step-tab" data-step="3">
+          <span class="step-num">3</span>同期エディタ
+        </button>
+      </nav>
+
+      <!-- Step 1: 基本情報＆音声 -->
+      <div id="editor-step-1" class="screen-body editor-pane">
+        <div class="form-card">
+          <div class="field">
+            <label for="ed-title">タイトル <span class="req">*</span></label>
+            <input type="text" id="ed-title" placeholder="例: 面接の日程調整" autocomplete="off">
+          </div>
+          <div class="field-row">
+            <div class="field">
+              <label for="ed-category">カテゴリ</label>
+              <input type="text" id="ed-category" placeholder="例: TOEIC Part 3" autocomplete="off">
+            </div>
+            <div class="field">
+              <label for="ed-source-ref">元参照名</label>
+              <input type="text" id="ed-source-ref" placeholder="例: 20260618_01" autocomplete="off">
+            </div>
+          </div>
+          <div class="field">
+            <label for="ed-audio-file">MP3音声ファイル <span id="ed-audio-req" class="req">*</span></label>
+            <label class="file-drop" for="ed-audio-file">
+              <input type="file" id="ed-audio-file" accept="audio/mpeg,audio/mp3,.mp3,audio/*">
+              <span class="file-drop-title" id="ed-audio-label">MP3ファイルを選択</span>
+              <span class="file-drop-meta" id="ed-audio-meta">Googleドライブ指定フォルダへ自動保存されます</span>
+            </label>
+          </div>
+          <details class="advanced-box">
+            <summary>詳細オプション（既存のGoogleドライブファイルIDを指定）</summary>
+            <div class="field" style="margin-top: 10px;">
+              <label for="ed-audio-file-id">audio_file_id</label>
+              <input type="text" id="ed-audio-file-id" placeholder="すでにDriveへUP済みの場合に入力" autocomplete="off">
+            </div>
+          </details>
+          <div class="field">
+            <label for="ed-explanation">全体解説（任意・Markdown対応）</label>
+            <textarea id="ed-explanation" rows="4" placeholder="音声変化のポイント、会話の全体要約など"></textarea>
+          </div>
+        </div>
+
+        <div class="editor-footer-actions">
+          <button type="button" id="btn-step1-next" class="btn btn-primary btn-block">次へ：スクリプト＆語句 →</button>
+        </div>
+      </div>
+
+      <!-- Step 2: スクリプト＆重要語句 -->
+      <div id="editor-step-2" class="screen-body editor-pane hidden">
+        <!-- テキスト一括取込 -->
+        <details class="form-card bulk-import-box">
+          <summary>テキスト一括取込（改行区切りで自動分割）</summary>
+          <div class="bulk-body">
+            <p class="muted small-text">
+              英文を1行1チャンクで貼り付けてください。行頭に <code>F:</code> や <code>M (David):</code> のように書くと話者も自動抽出されます。
+            </p>
+            <div class="field">
+              <label for="bulk-en">英文（1行＝1チャンク）</label>
+              <textarea id="bulk-en" rows="5" placeholder="F (HR Staff): Hi Thomas, thanks for applying.&#10;M (Thomas): Thank you for having me."></textarea>
+            </div>
+            <div class="field">
+              <label for="bulk-ja">日本語訳（任意・行番号で対応）</label>
+              <textarea id="bulk-ja" rows="4" placeholder="こんにちはトーマス、応募ありがとう。&#10;お招きいただきありがとうございます。"></textarea>
+            </div>
+            <div class="bulk-actions">
+              <button type="button" id="btn-bulk-replace" class="btn btn-primary btn-sm">上書きして展開</button>
+              <button type="button" id="btn-bulk-append" class="btn btn-secondary btn-sm">末尾に追加</button>
+            </div>
+          </div>
+        </details>
+
+        <div class="section-header-inline">
+          <h3 class="section-heading">スクリプト（チャンク一覧）</h3>
+          <button type="button" id="btn-add-segment" class="btn btn-tonal btn-sm">＋ チャンク追加</button>
+        </div>
+        <div id="ed-segments-list" class="ed-list"></div>
+
+        <div class="section-header-inline" style="margin-top: 24px;">
+          <h3 class="section-heading">重要語句・表現（任意）</h3>
+          <button type="button" id="btn-add-vocab" class="btn btn-tonal btn-sm">＋ 語句追加</button>
+        </div>
+
+        <details class="form-card bulk-import-box" style="margin-bottom: 12px;">
+          <summary>語句を一括取込（<code>単語 | 品詞 | 意味</code>）</summary>
+          <div class="bulk-body">
+            <div class="field">
+              <textarea id="bulk-vocab" rows="4" placeholder="inventory audit | 名 | 在庫監査&#10;streamline | 動 | 効率化する"></textarea>
+            </div>
+            <button type="button" id="btn-bulk-vocab" class="btn btn-secondary btn-sm">語句リストに追加</button>
+          </div>
+        </details>
+
+        <div id="ed-vocabs-list" class="ed-list"></div>
+
+        <div class="editor-footer-actions">
+          <div class="btn-row">
+            <button type="button" id="btn-step2-prev" class="btn btn-secondary">← 戻る</button>
+            <button type="button" id="btn-save-only" class="btn btn-secondary">保存して閉じる</button>
+          </div>
+          <button type="button" id="btn-save-to-sync" class="btn btn-primary btn-block">保存してタイムスタンプ同期へ →</button>
+        </div>
+      </div>
+
+      <!-- Step 3: タイムスタンプ同期（「今ここ！」簡易同期エディタ） -->
+      <div id="editor-step-3" class="editor-sync-layout hidden">
+        <!-- 上部ミニ再生コントロール -->
+        <div class="sync-player-bar">
+          <div class="sync-player-top">
+            <button type="button" id="btn-sync-play" class="btn btn-primary btn-sm">▶ 再生</button>
+            <button type="button" id="btn-sync-rewind" class="btn btn-secondary btn-sm">-3秒</button>
+            <button type="button" id="btn-sync-speed" class="btn btn-secondary btn-sm">1.0x</button>
+            <button type="button" id="btn-sync-reset" class="btn btn-ghost btn-sm">最初から</button>
+            <span id="sync-time-display" class="time-label sync-time">0:00.0</span>
+          </div>
+          <input type="range" id="sync-seek-bar" class="seek-slider" min="0" max="100" step="0.05" value="0" aria-label="同期エディタシークバー">
+        </div>
+
+        <!-- スクロール可能なチャンク一覧 -->
+        <div id="sync-segments-scroll" class="screen-body sync-scroll">
+          <p class="sync-hint">
+            音声を再生しながら、次のチャンクが始まった瞬間に下の<strong>「今ここ！（次へ）」</strong>をタップしてください。行をタップすると打刻位置を変更できます。
+          </p>
+          <div id="sync-segments-list" class="sync-list"></div>
+          <div class="script-bottom-spacer"></div>
+        </div>
+
+        <!-- 下部固定：「今ここ！」巨大ボタン＋保存 -->
+        <div class="sync-dock">
+          <div id="sync-next-preview" class="sync-next-preview">次: #1</div>
+          <button type="button" id="btn-stamp-now" class="btn-stamp-now">
+            今ここ！（次へ）
+          </button>
+          <div class="sync-dock-sub">
+            <button type="button" id="btn-step3-prev" class="btn btn-secondary btn-sm">← スクリプト修正</button>
+            <button type="button" id="btn-save-timestamps" class="btn btn-primary btn-sm">タイムスタンプを保存</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- ============================================================
+       設定モーダル
+  ============================================================ -->
+  <div id="modal-settings" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h2 id="settings-title">設定</h2>
+        <button type="button" id="btn-close-settings" class="icon-btn" aria-label="閉じる">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="field">
+          <label for="set-api-url">GAS ウェブアプリ URL</label>
+          <input type="url" id="set-api-url" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off">
+        </div>
+        <div class="field">
+          <label for="set-passcode">簡易パスコード</label>
+          <div class="input-with-btn">
+            <input type="password" id="set-passcode" placeholder="Code.gs で設定したパスコード" autocomplete="off">
+            <button type="button" id="btn-toggle-passcode" class="btn btn-secondary btn-sm">表示</button>
+          </div>
+        </div>
+        <div class="field-row-inline">
+          <label for="set-theme">外観テーマ</label>
+          <select id="set-theme">
+            <option value="light">ライト</option>
+            <option value="dark">ダーク</option>
+          </select>
+        </div>
+        <div class="field-row-inline">
+          <label for="set-demo-mode">デモモード（GAS未接続で確認）</label>
+          <input type="checkbox" id="set-demo-mode" class="toggle-check">
+        </div>
+
+        <div class="btn-row" style="margin-top: 16px;">
+          <button type="button" id="btn-test-connection" class="btn btn-secondary">接続テスト</button>
+          <button type="button" id="btn-save-settings" class="btn btn-primary">設定を保存</button>
+        </div>
+
+        <hr class="divider">
+
+        <div class="utility-section">
+          <h3 class="utility-title">データ管理</h3>
+          <div class="utility-actions">
+            <label class="btn btn-secondary btn-sm file-btn">
+              JSON一括インポート
+              <input type="file" id="input-import-json" accept="application/json,.json" hidden>
+            </label>
+            <button type="button" id="btn-clear-audio-cache" class="btn btn-secondary btn-sm">音声キャッシュ削除</button>
+          </div>
+          <p class="muted small-text" style="margin-top: 6px;">
+            音声は端末内（IndexedDB）にキャッシュされ、2回目以降は高速に再生されます。
+          </p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================================================
+       シャドーイング画面アクションシート（メニュー）
+  ============================================================ -->
+  <div id="modal-lesson-menu" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="教材メニュー">
+    <div class="action-sheet">
+      <div class="action-sheet-group">
+        <button type="button" id="menu-open-sync" class="action-sheet-item">タイムスタンプ同期エディタを開く</button>
+        <button type="button" id="menu-edit-lesson" class="action-sheet-item">教材を編集</button>
+        <button type="button" id="menu-increment-practice" class="action-sheet-item">練習回数を +1 カウント</button>
+        <button type="button" id="menu-reload-audio" class="action-sheet-item">音声キャッシュを再取得</button>
+        <button type="button" id="menu-delete-lesson" class="action-sheet-item danger">この教材を削除</button>
+      </div>
+      <button type="button" id="menu-close" class="action-sheet-cancel">キャンセル</button>
+    </div>
+  </div>
+
+  <!-- ローディングオーバーレイ -->
+  <div id="global-overlay" class="overlay hidden">
+    <div class="overlay-card">
+      <div class="spinner"></div>
+      <p id="overlay-message">処理中...</p>
+    </div>
+  </div>
+
+  <!-- トースト通知 -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script src="./app.js"></script>
+</body>
+</html>
