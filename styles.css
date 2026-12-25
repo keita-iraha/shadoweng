@@ -17,6 +17,9 @@
   --primary-text: #3730a3;
   --danger: #dc2626;
   --danger-soft: #fef2f2;
+  --active-bg: #fef2f2;
+  --active-border: #dc2626;
+  --active-text: #b91c1c;
   --warn-bg: #fef3c7;
   --warn-text: #92400e;
   --success: #059669;
@@ -52,6 +55,9 @@
   --primary-text: #c7d2fe;
   --danger: #f87171;
   --danger-soft: rgba(248, 113, 113, 0.16);
+  --active-bg: rgba(239, 68, 68, 0.18);
+  --active-border: #f87171;
+  --active-text: #fca5a5;
   --warn-bg: rgba(245, 158, 11, 0.2);
   --warn-text: #fcd34d;
   --spk-0: #818cf8;
@@ -511,9 +517,15 @@ button {
 .chunk-card.spk-3 { border-left-color: var(--spk-3); }
 
 .chunk-card.active {
-  background: var(--primary-soft);
-  border-color: var(--primary);
-  box-shadow: 0 0 0 1px var(--primary), var(--shadow-sm);
+  background: var(--active-bg);
+  border-color: var(--active-border);
+  border-left-color: var(--active-border);
+  box-shadow: 0 0 0 1px var(--active-border), var(--shadow-sm);
+}
+
+.chunk-card.active .chunk-en {
+  color: var(--active-text);
+  font-weight: 600;
 }
 
 .chunk-card.loop-locked::after {
@@ -855,8 +867,15 @@ button {
 .exp-chunk-card.spk-3 { border-left-color: var(--spk-3); }
 
 .exp-chunk-card.active {
-  background: var(--primary-soft);
-  border-color: var(--primary);
+  background: var(--active-bg);
+  border-color: var(--active-border);
+  border-left-color: var(--active-border);
+  box-shadow: 0 0 0 1px var(--active-border), var(--shadow-sm);
+}
+
+.exp-chunk-card.active .chunk-en {
+  color: var(--active-text);
+  font-weight: 600;
 }
 
 .exp-note-box {
